@@ -1,7 +1,7 @@
 import os
-import gzip
-import base64
+import plistlib
 import subprocess
+import tempfile
 
 PLIST_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -21,34 +21,85 @@ PLIST_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 """
 
-# Compiled with `get async throws` so ARM64 swifttailcc zeros x20 (swifterror) on macOS 15+.
-MARKETPLACE_KIT_GZ_B64 = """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"""
+# Matches iOS 17.5+ MarketplaceKit.swiftinterface; `throws` ensures swifttailcc zeros x20 (swifterror) on macOS 15+.
+SWIFT_SRC = """public enum AppDistributor: Hashable, Sendable {
+    case appStore
+    case testFlight
+    case marketplace(String)
+    case web
+    case other
+
+    public static var current: AppDistributor {
+        get async throws {
+            return .appStore
+        }
+    }
+}
+"""
+
+SYS_PATH = "/System/Library/Frameworks/MarketplaceKit.framework/MarketplaceKit"
+EMBED_PATH = "@rpath/MarketplaceKit.framework/MarketplaceKit"
+
+
+def _bundle_executable(bundle_dir):
+    plist_path = os.path.join(bundle_dir, "Info.plist")
+    if os.path.isfile(plist_path):
+        try:
+            with open(plist_path, "rb") as f:
+                exe = plistlib.load(f).get("CFBundleExecutable")
+            if exe:
+                return os.path.join(bundle_dir, exe)
+        except Exception:
+            pass
+    return os.path.join(bundle_dir, os.path.splitext(os.path.basename(bundle_dir))[0])
+
+
+def _compile_stub(out_path):
+    sdk = subprocess.check_output(
+        ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+        text=True,
+    ).strip()
+    with tempfile.NamedTemporaryFile("w", suffix=".swift", delete=False) as f:
+        f.write(SWIFT_SRC)
+        src_path = f.name
+    try:
+        res = subprocess.run([
+            "xcrun", "--sdk", "macosx", "swiftc",
+            "-O", "-parse-as-library", "-enable-library-evolution",
+            "-emit-library", "-module-name", "MarketplaceKit",
+            "-target", "arm64-apple-ios15.0-macabi", "-sdk", sdk,
+            "-Xlinker", "-install_name", "-Xlinker", EMBED_PATH,
+            "-o", out_path, src_path,
+        ], capture_output=True, text=True, timeout=60)
+        if res.returncode != 0:
+            raise RuntimeError(f"swiftc failed building MarketplaceKit stub:\n{res.stderr.strip()}")
+    finally:
+        if os.path.exists(src_path):
+            os.unlink(src_path)
+
 
 def apply(app_bundle, params):
-    """Embeds MarketplaceKit.framework and updates binary load command."""
+    """Builds and embeds MarketplaceKit.framework from SWIFT_SRC, then redirects load commands."""
     fw_dir = os.path.join(app_bundle, "Frameworks", "MarketplaceKit.framework")
     os.makedirs(fw_dir, exist_ok=True)
-    
+
     bin_path = os.path.join(fw_dir, "MarketplaceKit")
-    with open(bin_path, "wb") as f:
-        f.write(gzip.decompress(base64.b64decode(MARKETPLACE_KIT_GZ_B64)))
+    _compile_stub(bin_path)
     os.chmod(bin_path, 0o755)
-    
-    plist_path = os.path.join(fw_dir, "Info.plist")
-    with open(plist_path, "w") as f:
+
+    with open(os.path.join(fw_dir, "Info.plist"), "w", encoding="utf-8") as f:
         f.write(PLIST_XML)
-        
-    targets = [os.path.join(app_bundle, os.path.splitext(os.path.basename(app_bundle))[0])]
+
+    targets = [_bundle_executable(app_bundle)]
     fws_dir = os.path.join(app_bundle, "Frameworks")
     if os.path.isdir(fws_dir):
         for name in os.listdir(fws_dir):
+            full = os.path.join(fws_dir, name)
             if name.endswith(".framework") and name != "MarketplaceKit.framework":
-                targets.append(os.path.join(fws_dir, name, name[:-10]))
+                targets.append(_bundle_executable(full))
+            elif name.endswith(".dylib"):
+                targets.append(full)
+
     for t in targets:
         if os.path.isfile(t):
-            subprocess.run([
-                "install_name_tool", "-change",
-                "/System/Library/Frameworks/MarketplaceKit.framework/MarketplaceKit",
-                "@rpath/MarketplaceKit.framework/MarketplaceKit",
-                t
-            ], capture_output=True)
+            subprocess.run(["install_name_tool", "-change", SYS_PATH, EMBED_PATH, t], capture_output=True)
