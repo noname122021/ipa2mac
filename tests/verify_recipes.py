@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "engine"))
 import patch_app  # noqa: E402
 
 MODULES = os.path.join(ROOT, "engine", "modules")
-INFO = {"metadata", "notes", "include"}
+INFO = {"metadata", "notes", "include", "match"}
 
 
 def check(path):
@@ -46,7 +46,7 @@ def check(path):
 
 def main():
     failed = 0
-    for r in sorted(glob.glob(os.path.join(ROOT, "recipes", "*.ini"))):
+    for r in sorted(glob.glob(os.path.join(ROOT, "recipes", "**", "*.ini"), recursive=True)):
         errs = check(r)
         print(("FAIL " if errs else "ok   ") + os.path.basename(r))
         for e in errs:

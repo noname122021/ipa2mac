@@ -115,6 +115,26 @@ By default, converted apps store `Documents`, `Library/Caches`, and downloaded a
 
 Per-app fixes live in `recipes/<bundle_id>.ini` (see [COMPATIBILITY.md](COMPATIBILITY.md) for tested titles). Modules in `engine/modules/` handle window sizing (`mod_window`), virtual gamepad (`virtual_gamepad`), keyboard-to-touch (`keyboard_touch`), portable data containers (`portable_home`), and legacy iOS API stubs.
 
+### Automatic compatibility profiles
+
+An explicit version, bundle or alias recipe takes precedence. If there is no recipe or only an empty generated draft, the converter checks [shared profiles](recipes/profiles/) against the app's contents. Renaming an IPA or changing its bundle ID or version does not change these checks. Output names use the recipe title, then `CFBundleDisplayName`, then `CFBundleName`, falling back to the original bundle directory. Automatic profiles number duplicate outputs.
+
+The [native input profile](recipes/profiles/native-input.ini) detects references to both GCKeyboard and GCMouse and suppresses repeat alerts. The [Minecraft Bedrock Edition profile](recipes/profiles/bedrock.ini) requires a controller name and two resource manifests before applying its additional workarounds.
+
+To support another app family, put an INI file in `recipes/profiles/`. Under `[match]`, list required NUL-delimited executable strings in `strings` and optional bundle-relative paths in `files`, separated by whitespace. All listed conditions must match. The profile with the most conditions wins, with alphabetical filename order breaking ties. Profiles do not stack. Use an explicit recipe with a setting such as `quiet_key_repeat = false` under `[shims]` to override detection.
+
+### Optional compatibility settings
+
+Enable modules under `[shims]` and configure each in its own section.
+
+- `mod_window` protects managed title bars by default except in full screen or with `hide_titlebar`. For free resizing enable `resizable` and `hook_screen`, omitting `aspect` and `screen`.
+- `mod_viewport` requires the UIKit controller’s Objective-C name in `controller`. Use `sorted_edges` only if integer `width` and `height` return scaled long and short edges. If those dimensions have a stale aspect ratio, the module uses the view bounds and its content scale. Matching render scales are preserved. Avoid this option for intentionally letterboxed content. For opaque surfaces, `black_background` colors the view and window after layout.
+  - Optional `refresh_method` names a verified, repeatable, zero-argument Objective-C controller method returning BOOL. After the app first calls it successfully, the module waits 150 ms after layout and checks the layer’s drawable aspect ratio. A stale surface triggers the method once per size change. Leave unset for one-time initializers or intentional letterboxing.
+- `quiet_key_repeat` suppresses repeated unhandled AppKit key-down alerts after normal input handling. The first alert remains.
+- `mouse_scroll_axis` copies Y to zero X on GameController cursors aliased Scroll. Enable only for X-only consumers. This also affects gameplay.
+- `core_keychain` stores items in memory. Use `public_key_refs` for tagged RSA public key imports requesting persistent references and subsequent SecKey lookup, `report_missing_delete` for loops awaiting `errSecItemNotFound`, and `session_ec_keys` for tagged permanent EC requests via `SecKeyGeneratePair` that can tolerate key loss on exit.
+- `mod_window_close.immediate_exit` can lose unsaved work. Use only for teardown hangs. For `strip_dylibs`, use `remove = @executable_path/example.dylib` to require an exact dependency and remove only the file next to the executable.
+
 ---
 
 ## License

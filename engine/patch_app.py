@@ -3,6 +3,7 @@ import concurrent.futures
 import configparser
 import glob
 import logging
+import mmap
 import os
 import runpy
 import plistlib
@@ -61,12 +62,38 @@ def resolve_recipe(recipes_dir, bundle_id, version=None):
         return target if os.path.isfile(target) else path
     return path
 
+def select_recipe(recipe, recipes_dir, app_bundle, main_bin):
+    """Keep explicit settings. Only fall back for absent or empty draft recipes."""
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";", "#"))
+    if recipe:
+        cp.read(recipe, encoding="utf-8")
+        if set(cp.sections()) != {"metadata", "shims"} or cp.items("shims"):
+            return recipe
+
+    best, score = recipe, 0
+    with open(main_bin, "rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        for path in sorted(glob.glob(os.path.join(recipes_dir, "profiles", "*.ini"))):
+            cp.clear()
+            cp.read(path, encoding="utf-8")
+            files = cp.get("match", "files", fallback="").split()
+            strings = cp.get("match", "strings", fallback="").split()
+            if not strings or len(files) + len(strings) <= score:
+                continue
+            if not all(os.path.isfile(os.path.join(app_bundle, f)) for f in files):
+                continue
+            if all(image.find(b"\0" + s.encode() + b"\0") >= 0 for s in strings):
+                best, score = path, len(files) + len(strings)
+    if score:
+        logging.info("[*] Matched compatibility profile: %s", os.path.basename(best))
+    return best
+
 def load_recipe(recipe_path):
     """Flat {key: value} of all sections. A section named after a module enabled in another section
     ([shims] mod_x = true -> [mod_x]) holds that module's parameters; its keys become "mod_x.key"."""
     cp = configparser.ConfigParser(inline_comment_prefixes=(";", "#"))
     if recipe_path and os.path.isfile(recipe_path):
         cp.read(recipe_path, encoding="utf-8")
+    cp.remove_section("match")
     flat = {k.lower(): v.strip().strip('"') for s in cp.sections() for k, v in cp.items(s)}
     out = {}
     for s in cp.sections():
@@ -183,7 +210,9 @@ def patch_app(target, output_dir=None):
         recipes_dir = os.path.join(root, "recipes")
         bundle_id = plist.get("CFBundleIdentifier", "")
         app_ver = plist.get("CFBundleShortVersionString") or plist.get("CFBundleVersion") or ""
-        recipe_path = resolve_recipe(recipes_dir, bundle_id, app_ver)
+        explicit = resolve_recipe(recipes_dir, bundle_id, app_ver)
+        recipe_path = select_recipe(explicit, recipes_dir, app_bundle, main_bin)
+        automatic = recipe_path != explicit
         if not recipe_path and bundle_id:
             recipe_path = os.path.join(recipes_dir, f"{bundle_id}.ini")
             app_name = plist.get("CFBundleDisplayName") or plist.get("CFBundleName") or bundle_id
@@ -219,9 +248,19 @@ def patch_app(target, output_dir=None):
 
         if temp_dir:
             out_dir = output_dir or os.path.dirname(os.path.abspath(target))
-            clean_name = f"{app_title}.app" if app_title else os.path.basename(app_bundle)
+            # Use display metadata for the filename without rewriting the signed plist.
+            clean_name = os.path.basename(app_bundle)
+            for title in (app_title, plist.get("CFBundleDisplayName"), plist.get("CFBundleName")):
+                if isinstance(title, str) and title.strip() and "/" not in title and "\0" not in title:
+                    clean_name = f"{title.strip()}.app"
+                    break
             dest = os.path.join(out_dir, clean_name)
-            if os.path.exists(dest):
+            if automatic or not app_title or clean_name != f"{app_title}.app":
+                number = 2
+                while os.path.lexists(dest):
+                    dest = os.path.join(out_dir, f"{clean_name[:-4]} {number}.app")
+                    number += 1
+            elif os.path.exists(dest):
                 shutil.rmtree(dest) if os.path.isdir(dest) else os.remove(dest)
             shutil.move(app_bundle, dest)
             app_bundle = dest

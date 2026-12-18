@@ -35,6 +35,32 @@ static NSSize calculate_window_size(CGFloat targetW, CGFloat targetH, NSScreen *
     return NSMakeSize(targetW, targetH);
 }
 
+#if !MOD_WINDOW_HIDE_TITLEBAR
+// Catalyst can restore full-size content after the startup syncs finish.
+// Let AppKit own the title bar inset, including changes in display scale.
+static char managedTitlebar;
+static void (*setWindowStyle)(NSWindow *, SEL, NSWindowStyleMask);
+
+static void applyWindowStyle(NSWindow *w, SEL cmd, NSWindowStyleMask mask) {
+    if ((mask & NSWindowStyleMaskFullSizeContentView) &&
+        (mask & NSWindowStyleMaskTitled) && !(mask & NSWindowStyleMaskFullScreen) &&
+        objc_getAssociatedObject(w, &managedTitlebar) && !w.isSheet)
+        mask &= ~NSWindowStyleMaskFullSizeContentView;
+    setWindowStyle(w, cmd, mask);
+}
+
+static void protectTitlebar(NSWindow *w) {
+    if ([w isKindOfClass:[NSPanel class]] || w.isSheet) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method setter = class_getInstanceMethod([NSWindow class], @selector(setStyleMask:));
+        setWindowStyle = (void *)method_getImplementation(setter);
+        method_setImplementation(setter, (IMP)applyWindowStyle);
+    });
+    objc_setAssociatedObject(w, &managedTitlebar, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+#endif
+
 static void configure_window_style(NSWindow *w, NSSize sz, BOOL resizable) {
     NSWindowStyleMask mask = [w styleMask] | NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
 #if MOD_WINDOW_HIDE_TITLEBAR
@@ -43,8 +69,9 @@ static void configure_window_style(NSWindow *w, NSSize sz, BOOL resizable) {
     [w setTitlebarAppearsTransparent:YES];
     [w setTitleVisibility:NSWindowTitleHidden];
 #else
-    // Catalyst sets FullSizeContentView, so games draw under the title bar
-    mask &= ~NSWindowStyleMaskFullSizeContentView;
+    protectTitlebar(w);
+    if (!(mask & NSWindowStyleMaskFullScreen))
+        mask &= ~NSWindowStyleMaskFullSizeContentView;
 #endif
     [w setMinSize:NSMakeSize(0, 0)];
     [w setContentMinSize:NSMakeSize(0, 0)];
